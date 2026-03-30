@@ -8,8 +8,6 @@
     "docker-compose.override.yml"
   ],
   "scripts": {
-    "setup": "",
-    "run": "",
-    "teardown": ""
+    "run": "for i in {1..100}; do echo \"Line $i: $(date)\"; sleep 0.1; done"
   }
 }

@@ -1,7 +1,7 @@
 import React, { useMemo, useState, useEffect, useCallback, useRef } from 'react';
 import { TerminalPane } from './TerminalPane';
 import { LifecycleTerminalView } from './LifecycleTerminalView';
-import { Plus, Play, RotateCw, Square, X, Maximize2 } from 'lucide-react';
+import { Plus, Play, RotateCw, Square, X, Maximize2, Eraser } from 'lucide-react';
 import { useTheme } from '../hooks/useTheme';
 import { useTaskTerminals } from '@/lib/taskTerminalsStore';
 import { useTerminalSelection } from '../hooks/useTerminalSelection';
@@ -125,6 +125,11 @@ const TaskTerminalPanelComponent: React.FC<Props> = ({
     run: [],
     teardown: [],
   });
+  const [lifecycleClearCutoffs, setLifecycleClearCutoffs] = useState<{
+    setup?: number;
+    run?: number;
+    teardown?: number;
+  }>({});
 
   const taskEnv = useMemo(() => {
     if (!task || !task.path || !projectPath) return undefined;
@@ -266,6 +271,55 @@ const TaskTerminalPanelComponent: React.FC<Props> = ({
     const content = lifecycleLogs[selection.selectedLifecycle].join('');
     return content || 'No lifecycle output yet.';
   }, [lifecycleLogs, selection.selectedLifecycle]);
+
+  useEffect(() => {
+    if (!task?.id) return;
+    const stored = localStorage.getItem(`lifecycle-clear-${task.id}`);
+    if (stored) {
+      try {
+        setLifecycleClearCutoffs(JSON.parse(stored));
+      } catch {}
+    }
+  }, [task?.id]);
+
+  useEffect(() => {
+    if (!task?.id) return;
+    localStorage.setItem(`lifecycle-clear-${task.id}`, JSON.stringify(lifecycleClearCutoffs));
+  }, [lifecycleClearCutoffs, task?.id]);
+
+  const canClearLifecycle = useMemo(() => {
+    if (!selection.selectedLifecycle) return false;
+    const status =
+      selection.selectedLifecycle === 'setup'
+        ? setupStatus
+        : selection.selectedLifecycle === 'teardown'
+          ? teardownStatus
+          : runStatus;
+    return status === 'running' || status === 'succeeded';
+  }, [selection.selectedLifecycle, setupStatus, teardownStatus, runStatus]);
+
+  const handleLifecycleClear = useCallback(() => {
+    if (!selection.selectedLifecycle) return;
+    setLifecycleClearCutoffs((prev) => ({
+      ...prev,
+      [selection.selectedLifecycle!]: lifecycleLogContent.length,
+    }));
+  }, [selection.selectedLifecycle, lifecycleLogContent]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const isClear =
+        (e.metaKey && e.key === 'k' && !e.shiftKey && !e.altKey) ||
+        (e.ctrlKey && e.key === 'l' && !e.shiftKey && !e.altKey);
+      if (!isClear) return;
+      if (selection.selectedLifecycle && canClearLifecycle) {
+        e.preventDefault();
+        handleLifecycleClear();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [selection.selectedLifecycle, canClearLifecycle, handleLifecycleClear]);
 
   const hasActiveTerminal = !selection.selectedLifecycle && !!selection.activeTerminalId;
 
@@ -731,12 +785,34 @@ const TaskTerminalPanelComponent: React.FC<Props> = ({
 
       {selection.selectedLifecycle ? (
         <div className="flex h-full flex-1 flex-col overflow-hidden">
-          <div className="border-b border-border px-3 py-2 text-xs text-muted-foreground">
-            {selection.selectedLifecycle === 'setup'
-              ? `Setup status: ${setupStatus}`
-              : selection.selectedLifecycle === 'teardown'
-                ? `Teardown status: ${teardownStatus}`
-                : `Run status: ${runStatus}`}
+          <div className="flex items-center justify-between border-b border-border px-3 py-2">
+            <span className="text-xs text-muted-foreground">
+              {selection.selectedLifecycle === 'setup'
+                ? `Setup status: ${setupStatus}`
+                : selection.selectedLifecycle === 'teardown'
+                  ? `Teardown status: ${teardownStatus}`
+                  : `Run status: ${runStatus}`}
+            </span>
+            <TooltipProvider>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={handleLifecycleClear}
+                    disabled={!canClearLifecycle}
+                    className="text-muted-foreground hover:text-foreground"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">
+                  <p className="text-xs">
+                    {canClearLifecycle ? 'Clear terminal (⌘K / Ctrl+L)' : 'Clear unavailable'}
+                  </p>
+                </TooltipContent>
+              </Tooltip>
+            </TooltipProvider>
           </div>
           <LifecycleTerminalView
             key={`${task?.id ?? 'no-task'}-${selection.selectedLifecycle}`}
@@ -746,6 +822,12 @@ const TaskTerminalPanelComponent: React.FC<Props> = ({
             }
             themeOverride={themeOverride}
             className="flex-1"
+            onClear={handleLifecycleClear}
+            clearCutoffLength={
+              selection.selectedLifecycle
+                ? lifecycleClearCutoffs[selection.selectedLifecycle]
+                : undefined
+            }
           />
         </div>
       ) : (
